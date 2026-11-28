@@ -32,12 +32,12 @@ This is a Sphinx extension that benchmarks and profiles a docs build process [ev
 
    ```python
    sphinx_benchmark_sampling_interval = 0.005
-   disable_sampling = True  # False by default
+   sampling = "off"  # "built-in" by default
    ```
 
-   If your docs build successfully with Python 3.15 then it is recommended to use Tachyon for sampling instead of using sphinx-benchmark's sampling (set `disable_sampling = True`). Read more on this below in the ["Sampling with Python 3.15 (Tachyon)"](https://github.com/Schefflera-Arboricola/sphinx-benchmark/blob/main/README.md#sampling-with-python-315-tachyon) section.
+   If your docs build successfully with Python 3.15 then it is recommended to use Tachyon for sampling instead of using sphinx-benchmark's sampling (set `sampling = "off"`). Read more on this below in the ["Sampling with Python 3.15 (Tachyon)"](https://github.com/Schefflera-Arboricola/sphinx-benchmark/blob/main/README.md#sampling-with-python-315-tachyon) section.
    
-   To understand how sampling is done when `disable_sampling = False` (i.e. the default), read the [benchmarking guide](https://github.com/Schefflera-Arboricola/sphinx-benchmark/blob/main/benchmarking_outputs/README.md#sampling-call-trees-and-function-wise-breakdown).
+   To understand how sampling is done when `sampling = "built-in"` (i.e. the default), read the [benchmarking guide](https://github.com/Schefflera-Arboricola/sphinx-benchmark/blob/main/benchmarking_outputs/README.md#sampling-call-trees-and-function-wise-breakdown).
 
 3. Then build your docs as usual:
 
@@ -74,7 +74,7 @@ This is a Sphinx extension that benchmarks and profiles a docs build process [ev
    % sphinx-benchmark run         
 
    Project: NumPy 2.6.dev0  |  HEAD: e29186cf91a8d314002a4085ae7e3c2fe6b4cc6e
-   Builder: html  |  Started: 2026-09-23 11:25:09 UTC  |  Sampling interval: 5 ms
+   Builder: html  |  Started: 2026-09-23 11:25:09 UTC  |  Sampling: built-in, 5 ms interval
    
    Build time: 355.869547s   Inside events: 56.104345s (15.77%)   Outside events (gaps): 299.765201s (84.23%)
    ========================================================================================================
@@ -145,7 +145,7 @@ To build your docs with Python 3.15 `profiling.sampling` module (Tachyon):
    uvx uv@latest pip install other_required_packages
    ...
    ```
-- set `disable_sampling=True` in `conf.py`
+- set `sampling = "off"` in `conf.py`
 - Build the docs with `profiling.sampling` module (Tachyon)
 
    ```

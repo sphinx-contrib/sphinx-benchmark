@@ -23,6 +23,7 @@ SAMPLE = {
         "HEAD": "abc123",
     },
     "build_info": {
+        "sampling": "built-in",
         "builder": "html",
         "start_time": "2026-01-01 00:00:00 UTC",
         "total_wall_time": 10.0,
@@ -269,8 +270,8 @@ def test_run_table_and_html(tmp_path, capsys):
     assert "builder-inited" in out and "Gaps Summary" in out
     assert "Project: proj 1.0  |  HEAD: abc123" in out
     assert (
-        "Builder: html  |  Started: 2026-01-01 00:00:00 UTC  |  Sampling interval: 1 ms"
-        in out
+        "Builder: html  |  Started: 2026-01-01 00:00:00 UTC  |  "
+        "Sampling: built-in, 1 ms interval" in out
     )
     assert "Someone" not in out  # copyright is not printed
 
@@ -286,23 +287,57 @@ def test_run_table_and_html(tmp_path, capsys):
     assert '<span class="project">proj 1.0</span>' in (report / "gaps.html").read_text(
         encoding="utf-8"
     )
-    assert "Sampling interval: <b>1 ms</b>" in index
+    assert "Sampling: <b>built-in, 1 ms interval</b>" in index
 
 
 def test_reports_say_sampling_was_off(tmp_path, capsys):
-    """Without frames (``disable_sampling = True``) both reports say so."""
+    """Sampling fell back to off (GIL disabled): both reports say so, and why."""
+    build_info = {
+        **SAMPLE["build_info"],
+        "sampling": "off",
+        "sampling_fallback_reason": "the built-in sampler needs the GIL, run with PYTHON_GIL=1",
+    }
     json_path = tmp_path / "sphinx_benchmarks.json"
-    json_path.write_text(json.dumps({**SAMPLE, "frames": None}))
+    json_path.write_text(
+        json.dumps({**SAMPLE, "build_info": build_info, "frames": None})
+    )
 
     assert main(["run", "table", "-i", str(json_path)]) == 0
     out = capsys.readouterr().out
-    assert "Builder: html  |  Started: 2026-01-01 00:00:00 UTC  |  Sampling: off" in out
+    assert (
+        "Builder: html  |  Started: 2026-01-01 00:00:00 UTC  |  "
+        "Sampling: off (the built-in sampler needs the GIL" in out
+    )
 
     report = tmp_path / "report"
     assert main(["run", "html", "-i", str(json_path), "-o", str(report)]) == 0
     index = (report / "index.html").read_text(encoding="utf-8")
-    assert "Sampling: <b>off</b>" in index
-    assert "Sampling interval" not in index
+    assert (
+        "Sampling: <b>off (the built-in sampler needs the GIL, run with PYTHON_GIL=1)</b>"
+        in index
+    )
+    assert "interval" not in index
+    build = (report / "build.html").read_text(encoding="utf-8")
+    assert "not sampled (the built-in sampler needs the GIL" in build
+
+
+def test_reports_when_sampled_without_samples(tmp_path, capsys):
+    """Sampled, but no samples taken (or no interval in the JSON): say so, don't crash."""
+    build_info = {**SAMPLE["build_info"], "sampling": "built-in"}
+    json_path = tmp_path / "sphinx_benchmarks.json"
+    json_path.write_text(
+        json.dumps({**SAMPLE, "build_info": build_info, "frames": None})
+    )
+
+    assert main(["run", "table", "-i", str(json_path)]) == 0
+    assert "  |  Sampling: built-in\n" in capsys.readouterr().out
+
+    report = tmp_path / "report"
+    assert main(["run", "html", "-i", str(json_path), "-o", str(report)]) == 0
+    index = (report / "index.html").read_text(encoding="utf-8")
+    assert "Sampling: <b>built-in</b>" in index
+    build = (report / "build.html").read_text(encoding="utf-8")
+    assert "sampled, but no samples were taken" in build
 
 
 def test_run_default_overview(tmp_path, capsys):
@@ -722,6 +757,7 @@ def test_html_event_handler_and_build_pages(tmp_path):
 
 def test_without_frames_nothing_changes(tmp_path, capsys):
     data = {k: v for k, v in SAMPLE.items() if k != "frames"}
+    data["build_info"] = {**SAMPLE["build_info"], "sampling": "off"}
     json_path = tmp_path / "sphinx_benchmarks.json"
     json_path.write_text(json.dumps(data))
     assert main(["run", "table", "gaps", "-i", str(json_path)]) == 0
