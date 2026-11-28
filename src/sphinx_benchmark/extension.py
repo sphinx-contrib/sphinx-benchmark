@@ -13,6 +13,7 @@ from importlib.metadata import entry_points
 from time import perf_counter
 
 from sphinx.application import Sphinx
+from sphinx.config import ENUM
 from sphinx.util.logging import getLogger
 
 logger = getLogger(__name__)
@@ -143,6 +144,11 @@ class Recorder:
         ``perf_counter() - start_time``. This is not the same as the
         sum of all recorded handler durations, because there may be
         gaps between handler calls.
+    sampler : StackSampler or None
+        The sampler of the current build; ``None`` if it is not sampled.
+    sampling_fallback_reason : str or None
+        Why the build could not be sampled the way ``conf.py`` asks;
+        ``None`` if it could.
     """
 
     def __init__(self) -> None:
@@ -157,6 +163,8 @@ class Recorder:
             tuple[Event, float]
         ] = []  # (Event record, perf_counter at emit start)
         self._next_event_id: int = 0
+        self.sampler: StackSampler | None = None
+        self.sampling_fallback_reason: str | None = None
 
     def start(self) -> None:
         """Reset all recorded state and mark the start of a new build."""
@@ -168,6 +176,8 @@ class Recorder:
         self.start_ts = datetime.now(UTC)
         self._stack = []
         self._next_event_id = 0
+        self.sampler = None
+        self.sampling_fallback_reason = None
 
     def record(
         self,
@@ -444,7 +454,6 @@ class StackSampler(threading.Thread):
 
 
 recorder = Recorder()
-sampler: StackSampler | None = None
 
 # set as an attribute on every wrapped handler to avoid wrapping an already wrapped handler
 _WRAP_FLAG = "_event_profiler_wrapped"
@@ -620,8 +629,9 @@ def build_finished(app: Sphinx, exception) -> None:
         for a successful build. Unused, but received because
         Sphinx always passes it to ``build-finished`` handlers.
     """
+    sampler = recorder.sampler
     try:
-        if sampler is not None:  # None when the GIL is disabled, see setup()
+        if sampler is not None:
             sampler.stop()
         recorder.total_wall_time = perf_counter() - (
             recorder.start_time or perf_counter()
@@ -639,6 +649,8 @@ def build_finished(app: Sphinx, exception) -> None:
             "builder": app.builder.name,
             "start_time": recorder.start_ts.strftime("%Y-%m-%d %H:%M:%S %Z"),
             "total_wall_time": recorder.total_wall_time,
+            "sampling": "built-in" if sampler is not None else "off",
+            "sampling_fallback_reason": recorder.sampling_fallback_reason,
         }
         try:
             out = subprocess.run(
@@ -674,7 +686,6 @@ def build_finished(app: Sphinx, exception) -> None:
 
 def setup(app: Sphinx):
     """Sphinx extension entry point."""
-    global sampler
     try:
         app.add_config_value(
             "sphinx_benchmark_sampling_interval",
@@ -682,27 +693,31 @@ def setup(app: Sphinx):
             "",
             types=frozenset({float, int}),
         )
-        app.add_config_value("disable_sampling", False, "", types=frozenset({bool}))
+        app.add_config_value("sampling", "built-in", "", types=ENUM("built-in", "off"))
         recorder.start()
         wrap_emit(app)
         wrap_all_listeners(app)
         wrap_connect(app)
 
-        if app.config.disable_sampling:
-            sampler = None
-        elif getattr(sys, "_is_gil_enabled", lambda: True)():
-            sampler = StackSampler(
-                recorder,
-                app.config.sphinx_benchmark_sampling_interval,
-                threading.get_ident(),
-            )
-            sampler.start()
-        else:
-            sampler = None
-            logger.warning(
-                "the GIL is disabled, so the build is not sampled (no call trees); "
-                "run with PYTHON_GIL=1 to enable sampling"
-            )
+        # sample based on sampling config's value; fallback to "off" if GIL disabled
+        if app.config.sampling != "off":
+            if getattr(sys, "_is_gil_enabled", lambda: True)():
+                recorder.sampler = StackSampler(
+                    recorder,
+                    app.config.sphinx_benchmark_sampling_interval,
+                    threading.get_ident(),
+                )
+                recorder.sampler.start()
+            else:
+                recorder.sampling_fallback_reason = (
+                    "the built-in sampler needs the GIL, run with PYTHON_GIL=1"
+                )
+        reason = recorder.sampling_fallback_reason
+        logger.info(
+            "sphinx-benchmark sampling: %s%s",
+            "built-in" if recorder.sampler is not None else "off",
+            f" ({reason})" if reason else "",
+        )
 
         # the priority is set to 999  so that if any other handlers are connected
         # with the build-finished event, then those get executed first and stored in the json.

@@ -434,39 +434,41 @@ def test_records_dumps_functions_stacks_and_snapshots(app, log, monkeypatch):
 
 
 def test_setup_starts_the_sampler_only_with_the_gil(app, monkeypatch):
-    monkeypatch.setattr(bs, "sampler", None)
     bs.setup(app)
     try:
-        assert bs.sampler is not None and bs.sampler.is_alive()
-        assert bs.sampler.interval == bs.DEFAULT_SAMPLING_INTERVAL
+        assert recorder.sampler.is_alive()
+        assert recorder.sampler.interval == bs.DEFAULT_SAMPLING_INTERVAL
+        assert recorder.sampling_fallback_reason is None
     finally:
-        bs.sampler.stop()
+        recorder.sampler.stop()
 
     monkeypatch.setattr(sys, "_is_gil_enabled", lambda: False, raising=False)
     bs.setup(app)
-    assert bs.sampler is None
+    assert recorder.sampler is None
+    assert recorder.sampling_fallback_reason == (
+        "the built-in sampler needs the GIL, run with PYTHON_GIL=1"
+    )
 
 
-def test_sampling_interval_from_conf(app, monkeypatch):
-    monkeypatch.setattr(bs, "sampler", None)
+def test_sampling_interval_from_conf(app):
     app.config.sphinx_benchmark_sampling_interval = 0.005
     bs.setup(app)
     try:
-        assert bs.sampler.interval == 0.005
+        assert recorder.sampler.interval == 0.005
     finally:
-        bs.sampler.stop()
+        recorder.sampler.stop()
 
 
-def test_disable_sampling_from_conf(app, monkeypatch):
-    monkeypatch.setattr(bs, "sampler", None)
-    app.config.disable_sampling = True
+def test_sampling_off_from_conf(app):
+    """Off because conf.py asks for it: nothing to explain."""
+    app.config.sampling = "off"
     bs.setup(app)
-    assert bs.sampler is None
+    assert recorder.sampler is None
+    assert recorder.sampling_fallback_reason is None
 
 
 def test_build_finished_without_a_sampler_still_writes_the_json(monkeypatch, tmp_path):
     """With the GIL disabled there is no sampler; the timings must still be written."""
-    monkeypatch.setattr(bs, "sampler", None)
     monkeypatch.chdir(tmp_path)
 
     class Builder:
@@ -479,9 +481,12 @@ def test_build_finished_without_a_sampler_still_writes_the_json(monkeypatch, tmp
         config=Config(), builder=Builder(), confdir=str(tmp_path), extensions={}
     )
     recorder.record("source-read", "handler", "some_ext", 0.5, 0.25)
+    recorder.sampling_fallback_reason = "the GIL is disabled"
     bs.build_finished(app, None)
 
     (json_path,) = tmp_path.glob("sphinx_benchmarks_*.json")
     data = json.loads(json_path.read_text())
     assert data["frames"] is None
+    assert data["build_info"]["sampling"] == "off"
+    assert data["build_info"]["sampling_fallback_reason"] == "the GIL is disabled"
     assert data["calls"][0]["handler"] == "handler"

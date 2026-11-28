@@ -323,17 +323,12 @@ def _overview_body(s: BuildSummary, links: _Links) -> str:
     p, b = s.project_info, s.build_info
     info = ""
     if p or b:
-        sampling = (
-            "Sampling: <b>off</b>"
-            if s.sampling_interval is None
-            else f"Sampling interval: <b>{s.sampling_interval * 1000:g} ms</b>"
-        )
         info = f"""
 <p class="meta">Project: <b>{escape(str(p.get("name", "-")))} {escape(str(p.get("version", "")))}</b>
  · HEAD: <code>{escape(str(p.get("HEAD") or "-"))}</code>
  · Builder: <b>{escape(str(b.get("builder", "-")))}</b>
  · Started: {escape(str(b.get("start_time", "-")))}
- · {sampling}</p>"""
+ · Sampling: <b>{escape(s.sampling_info)}</b></p>"""
     body = f"""
 <div class="banner"><b>WARNING:</b> sphinx-benchmark is not parallel-read or
 parallel-write safe, so it forces a serial build. These numbers do not
@@ -829,8 +824,7 @@ is keeping the GIL busy.</p>
 
 _NO_BUILD_TREE = """
 <h1>Call tree: (whole build)</h1>
-<p class="meta">The build was not sampled,
-so there is no call tree.</p>"""
+<p class="meta">{why}, so there is no call tree.</p>"""
 
 
 # ------------------------------------------------------------------- write --
@@ -903,8 +897,17 @@ def write_report(s: BuildSummary, out_dir: str, data: dict, json_path: str = "")
     files = {"tree": "build.html", "functions": "build-functions.html"}
     write_profile_pages(whole, files, "whole build", "build.html", by_where=True)
     if whole is None:
+        reason = s.build_info.get("sampling_fallback_reason")
+        if s.build_info.get("sampling") == "built-in":
+            why = "The build was sampled, but no samples were taken"
+        elif reason:
+            why = f"The build was not sampled ({escape(reason)})"
+        else:
+            why = "The build was not sampled"
+        no_tree = _NO_BUILD_TREE.format(why=why)
         write(
-            "build.html", _page("Call tree", "build.html", _NO_BUILD_TREE, s, json_path)
+            "build.html",
+            _page("Call tree", "build.html", no_tree, s, json_path),
         )
     write("style.css", _STYLE)
     write("report.js", _REPORT_JS)

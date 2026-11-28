@@ -333,7 +333,7 @@ class BuildSummary:
         copyright, HEAD); empty if missing.
     build_info : dict
         The ``build_info`` dict from the JSON (builder, start_time,
-        total_wall_time); empty if missing.
+        total_wall_time, sampling, sampling_fallback_reason); empty if missing.
     sampling_interval : float or None
         The stack sampler's interval in seconds (``frames.sampling_interval``
         in the JSON); None if the build recorded no frames.
@@ -348,6 +348,17 @@ class BuildSummary:
     project_info: dict = field(default_factory=dict)
     build_info: dict = field(default_factory=dict)
     sampling_interval: float | None = None
+
+    @property
+    def sampling_info(self) -> str:
+        """How the build was sampled, for the reports, e.g. ``"built-in,
+        1 ms interval"``, ``"off"`` or ``"off (<fallback reason>)"``."""
+        if self.build_info.get("sampling") == "built-in":
+            if self.sampling_interval is None:
+                return "built-in"
+            return f"built-in, {self.sampling_interval * 1000:g} ms interval"
+        reason = self.build_info.get("sampling_fallback_reason")
+        return f"off ({reason})" if reason else "off"
 
     @property
     def total_build_time(self) -> float:
